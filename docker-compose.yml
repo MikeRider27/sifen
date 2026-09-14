@@ -1,0 +1,158 @@
+name: sifen
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-sifen}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sifen}
+      POSTGRES_DB: ${POSTGRES_DB:-sifen}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sifen}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      # 6380 en el host: el puerto 6379 ya está tomado por otro proyecto en esta
+      # máquina (contenedor "webservices-redis-1"). La comunicación entre
+      # servicios de este stack sigue usando redis:6379 en la red interna de Docker.
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: quay.io/minio/minio:latest
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-sifen}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-sifen12345}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mock-sifen:
+    build:
+      context: ./docker/mock-sifen
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+      target: dev
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sifen}:${POSTGRES_PASSWORD:-sifen}@postgres:5432/${POSTGRES_DB:-sifen}?schema=public
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      SIFEN_MOCK_BASE_URL: http://mock-sifen:4000
+    ports:
+      - "3000:3000"
+    volumes:
+      - .:/workspace
+      - pnpm_store:/pnpm-store
+      - root_node_modules:/workspace/node_modules
+      - api_node_modules:/workspace/apps/api/node_modules
+      - worker_node_modules:/workspace/apps/worker/node_modules
+      - web_node_modules:/workspace/apps/web/node_modules
+      - shared_types_node_modules:/workspace/packages/shared-types/node_modules
+      - config_node_modules:/workspace/packages/config/node_modules
+      - database_node_modules:/workspace/packages/database/node_modules
+      - sifen_client_node_modules:/workspace/packages/sifen-client/node_modules
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: .
+      dockerfile: docker/worker.Dockerfile
+      target: dev
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-sifen}:${POSTGRES_PASSWORD:-sifen}@postgres:5432/${POSTGRES_DB:-sifen}?schema=public
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://minio:9000
+      SIFEN_MOCK_BASE_URL: http://mock-sifen:4000
+    volumes:
+      - .:/workspace
+      - pnpm_store:/pnpm-store
+      - root_node_modules:/workspace/node_modules
+      - api_node_modules:/workspace/apps/api/node_modules
+      - worker_node_modules:/workspace/apps/worker/node_modules
+      - web_node_modules:/workspace/apps/web/node_modules
+      - shared_types_node_modules:/workspace/packages/shared-types/node_modules
+      - config_node_modules:/workspace/packages/config/node_modules
+      - database_node_modules:/workspace/packages/database/node_modules
+      - sifen_client_node_modules:/workspace/packages/sifen-client/node_modules
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/web.Dockerfile
+      target: dev
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:3000
+    ports:
+      - "3100:3100"
+    volumes:
+      - .:/workspace
+      - pnpm_store:/pnpm-store
+      - root_node_modules:/workspace/node_modules
+      - api_node_modules:/workspace/apps/api/node_modules
+      - worker_node_modules:/workspace/apps/worker/node_modules
+      - web_node_modules:/workspace/apps/web/node_modules
+      - shared_types_node_modules:/workspace/packages/shared-types/node_modules
+      - config_node_modules:/workspace/packages/config/node_modules
+      - database_node_modules:/workspace/packages/database/node_modules
+      - sifen_client_node_modules:/workspace/packages/sifen-client/node_modules
+    depends_on:
+      - api
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  pnpm_store:
+  root_node_modules:
+  api_node_modules:
+  worker_node_modules:
+  web_node_modules:
+  shared_types_node_modules:
+  config_node_modules:
+  database_node_modules:
+  sifen_client_node_modules:

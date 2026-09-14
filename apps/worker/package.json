@@ -1,0 +1,30 @@
+{
+  "name": "@sifen/worker",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "nest build",
+    "dev": "nest start --watch",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "echo skip",
+    "test": "jest"
+  },
+  "dependencies": {
+    "@nestjs/common": "^10.4.4",
+    "@nestjs/core": "^10.4.4",
+    "@sifen/config": "workspace:*",
+    "@sifen/database": "workspace:*",
+    "@sifen/shared-types": "workspace:*",
+    "@sifen/sifen-client": "workspace:*",
+    "bullmq": "^5.15.0",
+    "ioredis": "^5.4.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^10.4.5",
+    "@types/node": "^20.16.11",
+    "typescript": "^5.6.3"
+  }
+}

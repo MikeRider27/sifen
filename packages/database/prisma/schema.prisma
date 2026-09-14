@@ -1,0 +1,653 @@
+// Esquema de datos de la plataforma SIFEN — ver plan de arquitectura,
+// sección "2. Modelo de datos (Prisma) — multi-tenancy".
+//
+// Estrategia multi-tenant: base y esquema compartidos, aislamiento por
+// columna `tenantId` reforzado a nivel de aplicación (interceptor/CLS en
+// apps/api y apps/worker que inyecta tenantId en cada query) + Row-Level
+// Security de Postgres como segunda barrera. Las políticas RLS se agregan
+// vía una migración SQL manual (no expresable en el DSL de Prisma) una vez
+// que exista una base contra la cual correr `prisma migrate dev` — ver
+// packages/database/prisma/migrations/<timestamp>_enable_rls/migration.sql
+// cuando se cree.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum SifenEnvironment {
+  MOCK
+  TEST
+  PRODUCTION
+}
+
+enum TipoContribuyente {
+  PERSONA_FISICA
+  PERSONA_JURIDICA
+}
+
+enum MembershipRole {
+  OWNER
+  ADMIN
+  BILLING_OPERATOR
+  VIEWER
+  INTEGRATION
+}
+
+enum TipoEmision {
+  NORMAL
+  CONTINGENCIA
+}
+
+enum DocumentoEstado {
+  DRAFT
+  SIGNED
+  QUEUED_SYNC
+  QUEUED_LOTE
+  SENT
+  APROBADO
+  APROBADO_CON_OBSERVACION
+  RECHAZADO
+  CANCELADO
+  CONTINGENCIA_PENDIENTE
+  ERROR
+}
+
+enum LoteEstado {
+  BUILDING
+  QUEUED_FOR_SUBMISSION
+  SUBMITTED
+  AWAITING_MIN_WAIT
+  POLLING
+  RESULT_READY
+  RESULT_EXPIRED
+  ERROR
+}
+
+enum TipoEvento {
+  CANCELACION
+  INUTILIZACION
+  ENDOSO
+  ACUSE
+  CONFORMIDAD
+  DISCONFORMIDAD
+  DESCONOCIMIENTO
+  NOTIFICACION_RECEPCION
+}
+
+enum OrigenEvento {
+  EMISOR
+  RECEPTOR
+}
+
+enum EventoEstado {
+  DRAFT
+  SIGNED
+  QUEUED
+  SENT
+  APROBADO
+  RECHAZADO
+}
+
+enum CdcLedgerEstado {
+  NOT_SENT
+  IN_FLIGHT
+  APROBADO
+  APROBADO_CON_OBS
+  RECHAZADO
+  LOTE_EXPIRED_UNKNOWN
+}
+
+enum CanalEnvio {
+  SYNC
+  LOTE
+}
+
+enum AfectacionIva {
+  GRAVADO_IVA
+  EXONERADO
+  EXENTO
+  GRAVADO_PARCIAL
+}
+
+enum CondicionOperacion {
+  CONTADO
+  CREDITO
+}
+
+enum ProductoTipo {
+  BIEN
+  SERVICIO
+}
+
+// ---------------------------------------------------------------------------
+// Tenant, usuarios, secretos
+// ---------------------------------------------------------------------------
+
+model Tenant {
+  id                    String   @id @default(uuid())
+  ruc                   String   @unique
+  rucDv                 String
+  razonSocial           String
+  nombreFantasia        String?
+  tipoContribuyente     TipoContribuyente
+  regimenTributario     String?
+  timezone              String   @default("America/Asuncion")
+  sifenEnvironment      SifenEnvironment @default(MOCK)
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  actividadesEconomicas TenantActividadEconomica[]
+  certificates          TenantCertificate[]
+  cscs                  TenantCsc[]
+  memberships           TenantMembership[]
+  apiKeys               ApiKey[]
+  timbrados             Timbrado[]
+  establecimientos      Establecimiento[]
+  clientes              Cliente[]
+  productos             Producto[]
+  documentos            DocumentoElectronico[]
+  eventos               Evento[]
+  lotes                 Lote[]
+  cdcLedgerEntries      CdcLedger[]
+
+  @@map("tenants")
+}
+
+/// Una empresa puede tener varias actividades económicas (gActEco se repite en el XML)
+model TenantActividadEconomica {
+  id          String @id @default(uuid())
+  tenantId    String
+  tenant      Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  cActEco     String
+  dDesActEco  String
+  isPrincipal Boolean @default(false)
+
+  @@index([tenantId])
+  @@map("tenant_actividades_economicas")
+}
+
+/// Certificado digital del tenant (PSC), cifrado con envelope encryption — ver plan §5.
+/// Nunca se guarda el PFX ni su contraseña en texto plano.
+model TenantCertificate {
+  id               String   @id @default(uuid())
+  tenantId         String
+  tenant           Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  alias            String
+  subjectRuc       String
+  notBefore        DateTime
+  notAfter         DateTime
+  isActive         Boolean  @default(true)
+
+  encryptedPayload Bytes // PFX cifrado (AES-256-GCM bajo una DEK por tenant)
+  encryptedDek     Bytes // DEK envuelta por la KEK maestra
+  iv               Bytes
+  authTag          Bytes
+  keyVersion       Int      @default(1)
+
+  createdAt        DateTime @default(now())
+
+  @@index([tenantId])
+  @@map("tenant_certificates")
+}
+
+/// CSC (Código de Seguridad del Contribuyente) — hasta 2 activos por tenant (IdCSC 0001/0002).
+model TenantCsc {
+  id          String   @id @default(uuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  idCsc       String
+  isActive    Boolean  @default(true)
+  activatedAt DateTime @default(now())
+
+  encryptedPayload Bytes
+  encryptedDek     Bytes
+  iv               Bytes
+  authTag          Bytes
+  keyVersion       Int      @default(1)
+
+  @@unique([tenantId, idCsc])
+  @@map("tenant_cscs")
+}
+
+model User {
+  id             String   @id @default(uuid())
+  email          String   @unique
+  passwordHash   String
+  isSuperAdmin   Boolean  @default(false)
+  createdAt      DateTime @default(now())
+
+  memberships    TenantMembership[]
+  apiKeysCreated ApiKey[]
+
+  @@map("users")
+}
+
+/// Un usuario puede pertenecer a varios tenants (p.ej. un estudio contable
+/// gestionando varias empresas clientas).
+model TenantMembership {
+  id        String         @id @default(uuid())
+  tenantId  String
+  tenant    Tenant         @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      MembershipRole
+  createdAt DateTime       @default(now())
+
+  @@unique([tenantId, userId])
+  @@map("tenant_memberships")
+}
+
+/// Claves de API para integraciones externas (ERP, e-commerce), separadas del login de usuario.
+model ApiKey {
+  id              String    @id @default(uuid())
+  tenantId        String
+  tenant          Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  hashedKey       String    @unique
+  scopes          String[]
+  createdByUserId String?
+  createdBy       User?     @relation(fields: [createdByUserId], references: [id])
+  lastUsedAt      DateTime?
+  revokedAt       DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([tenantId])
+  @@map("api_keys")
+}
+
+// ---------------------------------------------------------------------------
+// Timbrado y numeración
+// ---------------------------------------------------------------------------
+
+model Timbrado {
+  id                  String   @id @default(uuid())
+  tenantId            String
+  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  numeroTimbrado      String
+  fechaInicioVigencia DateTime
+  fechaFinVigencia    DateTime
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+
+  numeracionRanges NumeracionRange[]
+  documentos       DocumentoElectronico[]
+
+  @@unique([tenantId, numeroTimbrado])
+  @@map("timbrados")
+}
+
+model Establecimiento {
+  id                 String  @id @default(uuid())
+  tenantId           String
+  tenant             Tenant  @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  codigo             String // 3 dígitos
+  denominacion       String
+  direccion          String
+  numeroCasa         String  @default("0")
+  departamentoCodigo Int
+  departamentoDesc   String
+  ciudadCodigo       Int
+  ciudadDesc         String
+  telefono           String?
+  email              String?
+
+  puntosExpedicion PuntoExpedicion[]
+  numeracionRanges NumeracionRange[]
+
+  @@unique([tenantId, codigo])
+  @@map("establecimientos")
+}
+
+model PuntoExpedicion {
+  id                String          @id @default(uuid())
+  establecimientoId String
+  establecimiento   Establecimiento @relation(fields: [establecimientoId], references: [id], onDelete: Cascade)
+  codigo            String // 3 dígitos
+
+  numeracionRanges NumeracionRange[]
+
+  @@unique([establecimientoId, codigo])
+  @@map("puntos_expedicion")
+}
+
+/// Tabla de referencia (no enum fijo) para poder sumar nuevos iTiDE sin migración de schema.
+model TipoDocumentoElectronico {
+  codigo                    Int     @id // iTiDE
+  nombre                    String
+  isActive                  Boolean @default(true)
+  requiresDocumentoAsociado Boolean @default(false)
+
+  numeracionRanges NumeracionRange[]
+  documentos       DocumentoElectronico[]
+
+  @@map("tipos_documento_electronico")
+}
+
+/// Punto más crítico del esquema: asigna números de forma concurrente-segura
+/// (SELECT ... FOR UPDATE en la capa de aplicación) sobre la tupla
+/// (timbrado, establecimiento, puntoExpedicion, tipoDocumento, serie).
+/// `serie` usa "" (no null) para que la unicidad compuesta funcione en Postgres
+/// (NULL != NULL invalidaría la restricción). Rotación AA→AB→...→ZZ (sin Ñ)
+/// al agotar 9999999 — ver plan §NumeracionRange.
+model NumeracionRange {
+  id                  String   @id @default(uuid())
+  timbradoId          String
+  timbrado            Timbrado @relation(fields: [timbradoId], references: [id], onDelete: Cascade)
+  establecimientoId   String
+  establecimiento     Establecimiento @relation(fields: [establecimientoId], references: [id], onDelete: Cascade)
+  puntoExpedicionId   String
+  puntoExpedicion     PuntoExpedicion @relation(fields: [puntoExpedicionId], references: [id], onDelete: Cascade)
+  tipoDocumentoCodigo Int
+  tipoDocumento       TipoDocumentoElectronico @relation(fields: [tipoDocumentoCodigo], references: [codigo])
+  serie               String   @default("")
+  siguienteNumero     Int      @default(1)
+  numeroInicial       Int      @default(1)
+  numeroFinal         Int      @default(9999999)
+  updatedAt           DateTime @updatedAt
+
+  @@unique([timbradoId, establecimientoId, puntoExpedicionId, tipoDocumentoCodigo, serie])
+  @@map("numeracion_ranges")
+}
+
+// ---------------------------------------------------------------------------
+// Clientes y productos
+// ---------------------------------------------------------------------------
+
+/// Nunca referenciado por FK obligatoria desde un DE histórico: los datos del
+/// receptor se snapshotean en DocumentoElectronico.clienteSnapshot al emitir.
+model Cliente {
+  id                 String    @id @default(uuid())
+  tenantId           String
+  tenant             Tenant    @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tipoContribuyente  TipoContribuyente?
+  ruc                String?
+  rucDv              String?
+  documentoTipo      String?
+  documentoNumero    String?
+  razonSocial        String
+  direccion          String?
+  departamentoCodigo Int?
+  departamentoDesc   String?
+  ciudadCodigo       Int?
+  ciudadDesc         String?
+  telefono           String?
+  email              String?
+  isActive           Boolean   @default(true)
+  createdAt          DateTime  @default(now())
+  deletedAt          DateTime?
+
+  documentos DocumentoElectronico[]
+
+  @@index([tenantId])
+  @@map("clientes")
+}
+
+/// Igual que Cliente: los valores usados en un DE se snapshotean en el item,
+/// este registro solo sirve para prellenar formularios y reportes.
+model Producto {
+  id                 String       @id @default(uuid())
+  tenantId           String
+  tenant             Tenant       @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  codigoInterno      String
+  descripcion        String
+  unidadMedidaCodigo Int
+  unidadMedidaDesc   String
+  tipo               ProductoTipo @default(BIEN)
+  precioUnitario     Decimal      @db.Decimal(18, 4)
+  afectacionIva      AfectacionIva @default(GRAVADO_IVA)
+  tasaIva            Decimal      @db.Decimal(5, 2) @default(10)
+  isActive           Boolean      @default(true)
+  createdAt          DateTime     @default(now())
+
+  items DocumentoElectronicoItem[]
+
+  @@unique([tenantId, codigoInterno])
+  @@map("productos")
+}
+
+// ---------------------------------------------------------------------------
+// Documento Electrónico (agregado raíz)
+// ---------------------------------------------------------------------------
+
+model DocumentoElectronico {
+  id     String @id @default(uuid())
+  tenantId String
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  tipoDocumentoCodigo Int
+  tipoDocumento       TipoDocumentoElectronico @relation(fields: [tipoDocumentoCodigo], references: [codigo])
+
+  cdc   String? @unique
+  dvCdc String?
+
+  timbradoId            String
+  timbrado              Timbrado @relation(fields: [timbradoId], references: [id])
+  establecimientoCodigo String
+  puntoExpedicionCodigo String
+  numero                String
+  serie                 String @default("")
+
+  tipoEmision TipoEmision @default(NORMAL)
+
+  clienteId       String?
+  cliente         Cliente? @relation(fields: [clienteId], references: [id])
+  clienteSnapshot Json
+  emisorSnapshot  Json
+
+  condicionOperacion CondicionOperacion
+  moneda             String  @default("PYG")
+  tipoCambio         Decimal? @db.Decimal(18, 4)
+
+  fechaEmision DateTime
+  fechaFirma   DateTime?
+
+  xmlSinFirmar String?
+  xmlFirmado   String?
+  digestValue  String?
+
+  qrUrl   String?
+  kudeUrl String?
+
+  /// Para Nota de Crédito/Débito/Remisión que referencian una Factura original.
+  documentoAsociadoId    String?
+  documentoAsociado      DocumentoElectronico?  @relation("DocumentoAsociado", fields: [documentoAsociadoId], references: [id])
+  documentosRelacionados DocumentoElectronico[] @relation("DocumentoAsociado")
+
+  status DocumentoEstado @default(DRAFT)
+
+  sifenProtocolNumber String?
+  sifenRespCode       String?
+  sifenRespMessage    String?
+  sifenRespRawXml     String?
+
+  loteId String?
+  lote   Lote?   @relation(fields: [loteId], references: [id])
+
+  createdAt  DateTime  @default(now())
+  signedAt   DateTime?
+  queuedAt   DateTime?
+  sentAt     DateTime?
+  resolvedAt DateTime?
+
+  items          DocumentoElectronicoItem[]
+  totales        DocumentoElectronicoTotales?
+  eventos        Evento[]
+  cdcLedgerEntry CdcLedger?
+  loteMiembro    LoteMiembro?
+
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@unique([timbradoId, establecimientoCodigo, puntoExpedicionCodigo, tipoDocumentoCodigo, numero, serie])
+  @@map("documentos_electronicos")
+}
+
+model DocumentoElectronicoItem {
+  id          String               @id @default(uuid())
+  documentoId String
+  documento   DocumentoElectronico @relation(fields: [documentoId], references: [id], onDelete: Cascade)
+  nroLinea    Int
+
+  productoId String?
+  producto   Producto? @relation(fields: [productoId], references: [id])
+
+  codigoInterno      String
+  descripcion        String
+  cantidad           Decimal       @db.Decimal(18, 4)
+  precioUnitario     Decimal       @db.Decimal(18, 4)
+  unidadMedidaCodigo Int
+  unidadMedidaDesc   String
+  afectacionIva      AfectacionIva
+  tasaIva            Decimal       @db.Decimal(5, 2)
+  montoDescuento     Decimal       @db.Decimal(18, 4) @default(0)
+  totalItem          Decimal       @db.Decimal(18, 4)
+  baseGravada        Decimal       @db.Decimal(18, 4)
+  liquidacionIva     Decimal       @db.Decimal(18, 4)
+
+  @@unique([documentoId, nroLinea])
+  @@map("documento_items")
+}
+
+model DocumentoElectronicoTotales {
+  documentoId String               @id
+  documento   DocumentoElectronico @relation(fields: [documentoId], references: [id], onDelete: Cascade)
+
+  subExenta      Decimal @db.Decimal(18, 4) @default(0)
+  subExonerada   Decimal @db.Decimal(18, 4) @default(0)
+  sub5           Decimal @db.Decimal(18, 4) @default(0)
+  sub10          Decimal @db.Decimal(18, 4) @default(0)
+  totalOperacion Decimal @db.Decimal(18, 4)
+  totalDescuento Decimal @db.Decimal(18, 4) @default(0)
+  totalIva5      Decimal @db.Decimal(18, 4) @default(0)
+  totalIva10     Decimal @db.Decimal(18, 4) @default(0)
+  totalIva       Decimal @db.Decimal(18, 4)
+  baseGrav5      Decimal @db.Decimal(18, 4) @default(0)
+  baseGrav10     Decimal @db.Decimal(18, 4) @default(0)
+  totalGeneral   Decimal @db.Decimal(18, 4)
+
+  @@map("documento_totales")
+}
+
+// ---------------------------------------------------------------------------
+// Eventos
+// ---------------------------------------------------------------------------
+
+model Evento {
+  id          String                @id @default(uuid())
+  tenantId    String
+  tenant      Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  documentoId String?
+  documento   DocumentoElectronico? @relation(fields: [documentoId], references: [id])
+
+  tipoEvento TipoEvento
+  origen     OrigenEvento
+  status     EventoEstado @default(DRAFT)
+
+  xmlFirmado String?
+  motivo     String?
+
+  sifenRespCode    String?
+  sifenRespMessage String?
+
+  createdAt  DateTime  @default(now())
+  sentAt     DateTime?
+  resolvedAt DateTime?
+
+  rangos EventoInutilizacionRango[]
+
+  @@index([tenantId])
+  @@map("eventos")
+}
+
+/// La Inutilización apunta a un rango de numeración no usado, no a un DE existente.
+model EventoInutilizacionRango {
+  id                    String @id @default(uuid())
+  eventoId              String
+  evento                Evento @relation(fields: [eventoId], references: [id], onDelete: Cascade)
+  establecimientoCodigo String
+  puntoExpedicionCodigo String
+  tipoDocumentoCodigo   Int
+  numeroDesde           Int
+  numeroHasta           Int
+
+  @@map("evento_inutilizacion_rangos")
+}
+
+// ---------------------------------------------------------------------------
+// Lotes (envío asíncrono por batch)
+// ---------------------------------------------------------------------------
+
+model Lote {
+  id                  String @id @default(uuid())
+  tenantId            String
+  tenant              Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  tipoDocumentoCodigo Int
+
+  status      LoteEstado @default(BUILDING)
+  sifenLoteId String?
+
+  submittedAt         DateTime?
+  firstPollEligibleAt DateTime? // submittedAt + 10min (mínimo antes de la primera consulta)
+  lastPolledAt        DateTime?
+  expiresAt           DateTime? // submittedAt + 48h (código 0364)
+  pollAttempts        Int       @default(0)
+
+  createdAt DateTime @default(now())
+
+  documentos DocumentoElectronico[]
+  miembros   LoteMiembro[]
+
+  @@index([tenantId, status])
+  @@map("lotes")
+}
+
+/// El orden importa (posición dentro del zip enviado a SIFEN).
+model LoteMiembro {
+  id          String               @id @default(uuid())
+  loteId      String
+  lote        Lote                 @relation(fields: [loteId], references: [id], onDelete: Cascade)
+  documentoId String               @unique
+  documento   DocumentoElectronico @relation(fields: [documentoId], references: [id])
+  position    Int
+
+  @@unique([loteId, documentoId])
+  @@map("lote_miembros")
+}
+
+// ---------------------------------------------------------------------------
+// Idempotencia / auditoría por CDC
+// ---------------------------------------------------------------------------
+
+/// Tabla de seguridad más importante del sistema: toda llamada de
+/// envío/consulta a SIFEN debe pasar primero por acá (lock transaccional +
+/// verificación de estado) antes de tocar la red — ver plan §4 (Procesamiento
+/// asíncrono). Reenviar un CDC sin pasar por este gate es lo que provoca el
+/// bloqueo temporal de RUC descripto en la Guía de Mejores Prácticas.
+model CdcLedger {
+  id          String                @id @default(uuid())
+  cdc         String                @unique
+  tenantId    String
+  tenant      Tenant                @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  documentoId String?               @unique
+  documento   DocumentoElectronico? @relation(fields: [documentoId], references: [id])
+
+  channel        CanalEnvio
+  lastKnownState CdcLedgerEstado @default(NOT_SENT)
+  inFlightSince  DateTime?
+
+  attemptHistory Json @default("[]")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@map("cdc_ledger")
+}
