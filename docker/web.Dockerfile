@@ -12,6 +12,8 @@ COPY packages/shared-types/package.json packages/shared-types/package.json
 COPY packages/config/package.json packages/config/package.json
 COPY packages/database/package.json packages/database/package.json
 COPY packages/sifen-client/package.json packages/sifen-client/package.json
+COPY packages/secrets/package.json packages/secrets/package.json
+COPY packages/pki/package.json packages/pki/package.json
 RUN pnpm install --no-frozen-lockfile
 
 FROM deps AS dev

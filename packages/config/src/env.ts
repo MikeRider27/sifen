@@ -9,15 +9,23 @@ export const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.coerce.number().int().default(3000),
 
+  // Rol owner/superuser — solo lo usa `prisma migrate`, nunca el runtime de la app
+  // (Postgres jamás aplica Row-Level Security a un superuser, ver migración `enable_rls`).
   DATABASE_URL: z.string().min(1),
+  // Rol sin privilegios de superuser que sí respeta RLS — el que usa PrismaService en runtime.
+  APP_DATABASE_URL: z.string().min(1),
   REDIS_URL: z.string().min(1),
 
   JWT_SECRET: z.string().min(32),
   JWT_EXPIRES_IN: z.string().default("1h"),
 
-  // Clave maestra (KEK) para cifrado de sobre de certificados/CSC por tenant.
+  // Clave maestra (KEK) para cifrado de sobre de certificados/CSC por tenant —
+  // 32 bytes en hex (64 caracteres). Generar con:
+  //   node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
   // En dev: valor fijo en .env. En producción: inyectada vía Docker secret / KMS.
-  SECRETS_MASTER_KEY: z.string().min(32),
+  SECRETS_MASTER_KEY: z
+    .string()
+    .regex(/^[0-9a-fA-F]{64}$/, "debe ser una clave hex de 32 bytes (64 caracteres)"),
 
   S3_ENDPOINT: z.string().min(1),
   S3_REGION: z.string().default("us-east-1"),

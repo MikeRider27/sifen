@@ -153,6 +153,8 @@ model Tenant {
   apiKeys               ApiKey[]
   timbrados             Timbrado[]
   establecimientos      Establecimiento[]
+  puntosExpedicion      PuntoExpedicion[]
+  numeracionRanges      NumeracionRange[]
   clientes              Cliente[]
   productos             Producto[]
   documentos            DocumentoElectronico[]
@@ -188,11 +190,10 @@ model TenantCertificate {
   notAfter         DateTime
   isActive         Boolean  @default(true)
 
-  encryptedPayload Bytes // PFX cifrado (AES-256-GCM bajo una DEK por tenant)
-  encryptedDek     Bytes // DEK envuelta por la KEK maestra
-  iv               Bytes
-  authTag          Bytes
-  keyVersion       Int      @default(1)
+  /// Bundle de envelope encryption (ver packages/secrets): payload+DEK cifrados,
+  /// cada uno con su propio iv/authTag (AES-256-GCM) + keyVersion de la KEK usada.
+  /// Forma: EnvelopeEncrypted de packages/secrets/src/envelope.ts.
+  encryption Json
 
   createdAt        DateTime @default(now())
 
@@ -209,11 +210,7 @@ model TenantCsc {
   isActive    Boolean  @default(true)
   activatedAt DateTime @default(now())
 
-  encryptedPayload Bytes
-  encryptedDek     Bytes
-  iv               Bytes
-  authTag          Bytes
-  keyVersion       Int      @default(1)
+  encryption Json
 
   @@unique([tenantId, idCsc])
   @@map("tenant_cscs")
@@ -309,6 +306,10 @@ model Establecimiento {
 
 model PuntoExpedicion {
   id                String          @id @default(uuid())
+  /// Denormalizado desde establecimiento.tenantId — simplifica las políticas RLS
+  /// y evita un join solo para filtrar por tenant.
+  tenantId          String
+  tenant            Tenant          @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   establecimientoId String
   establecimiento   Establecimiento @relation(fields: [establecimientoId], references: [id], onDelete: Cascade)
   codigo            String // 3 dígitos
@@ -316,6 +317,7 @@ model PuntoExpedicion {
   numeracionRanges NumeracionRange[]
 
   @@unique([establecimientoId, codigo])
+  @@index([tenantId])
   @@map("puntos_expedicion")
 }
 
@@ -340,6 +342,9 @@ model TipoDocumentoElectronico {
 /// al agotar 9999999 — ver plan §NumeracionRange.
 model NumeracionRange {
   id                  String   @id @default(uuid())
+  /// Denormalizado — ver comentario en PuntoExpedicion.tenantId.
+  tenantId            String
+  tenant              Tenant   @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   timbradoId          String
   timbrado            Timbrado @relation(fields: [timbradoId], references: [id], onDelete: Cascade)
   establecimientoId   String
@@ -355,6 +360,7 @@ model NumeracionRange {
   updatedAt           DateTime @updatedAt
 
   @@unique([timbradoId, establecimientoId, puntoExpedicionId, tipoDocumentoCodigo, serie])
+  @@index([tenantId])
   @@map("numeracion_ranges")
 }
 

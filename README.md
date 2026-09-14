@@ -12,9 +12,12 @@ Ver el plan de arquitectura completo en la conversación de diseño; resumen rá
 
 ## Estado actual
 
-- ✅ Fase 0: scaffolding del monorepo + Docker
-- ✅ Fase 1 (parcial): modelo de datos completo (Prisma schema)
-- 🚧 Fase 3 (en progreso): `packages/sifen-client` — CDC implementado y testeado; XML/firma/SOAP pendientes
+- ✅ **Fase 0**: scaffolding del monorepo + Docker
+- ✅ **Fase 1 (cerrada)**: modelo de datos, auth (JWT), tenants, miembros/roles, certificados y CSC
+  (cifrados con envelope encryption), API keys, timbrados/establecimientos/puntos de expedición/rangos
+  de numeración, y Row-Level Security de Postgres como segunda capa de aislamiento (rol `sifen_app`
+  sin privilegios de superuser, ver `docker/postgres/init/01-app-role.sql`)
+- 🚧 **Fase 3 (en progreso)**: `packages/sifen-client` — CDC implementado y testeado; XML/firma/SOAP pendientes
 - ⏳ Resto de fases: ver `docs/` y el plan de arquitectura
 
 ## Desarrollo
@@ -44,9 +47,18 @@ docker compose exec api pnpm --filter @sifen/database migrate
 docker compose exec api pnpm --filter @sifen/database seed
 ```
 
+El rol de aplicación `sifen_app` (sin privilegios de superuser, necesario para que Row-Level
+Security se aplique — ver `docker/postgres/init/01-app-role.sql`) se crea solo en un volumen de
+Postgres nuevo. Si ya tenías el volumen de una versión anterior del proyecto, aplicalo a mano una vez:
+
+```bash
+docker compose exec -T postgres psql -U sifen -d sifen < docker/postgres/init/01-app-role.sql
+```
+
 ### Tests
 
 ```bash
+docker compose exec api pnpm turbo run test    # todos los paquetes
 docker compose exec api pnpm --filter @sifen/sifen-client test
 ```
 

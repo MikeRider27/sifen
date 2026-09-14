@@ -12,6 +12,7 @@ services:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-sifen}"]
       interval: 5s
@@ -68,6 +69,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-sifen}:${POSTGRES_PASSWORD:-sifen}@postgres:5432/${POSTGRES_DB:-sifen}?schema=public
+      APP_DATABASE_URL: postgresql://sifen_app:sifen_app_dev_pw@postgres:5432/${POSTGRES_DB:-sifen}?schema=public
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       SIFEN_MOCK_BASE_URL: http://mock-sifen:4000
@@ -99,6 +101,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-sifen}:${POSTGRES_PASSWORD:-sifen}@postgres:5432/${POSTGRES_DB:-sifen}?schema=public
+      APP_DATABASE_URL: postgresql://sifen_app:sifen_app_dev_pw@postgres:5432/${POSTGRES_DB:-sifen}?schema=public
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://minio:9000
       SIFEN_MOCK_BASE_URL: http://mock-sifen:4000
