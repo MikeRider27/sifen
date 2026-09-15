@@ -1,5 +1,20 @@
 import { z } from "zod";
-import { AfectacionIva, CondicionOperacion, TipoContribuyente, TipoDocumentoElectronico, TipoEmision } from "./enums";
+import {
+  AfectacionIva,
+  CondicionOperacion,
+  ModalidadTransporte,
+  MotivoEmisionNotaCreditoDebito,
+  MotivoEmisionNotaRemision,
+  NaturalezaTransportista,
+  ResponsableEmisionNotaRemision,
+  ResponsableFlete,
+  TipoContribuyente,
+  TipoDocumentoAsociado,
+  TipoDocumentoElectronico,
+  TipoDocumentoImpresoAsociado,
+  TipoEmision,
+  TipoTransporte,
+} from "./enums";
 
 /**
  * DTOs de entrada para packages/sifen-client: representan los datos ya
@@ -96,9 +111,14 @@ export const TotalesDtoSchema = z.object({
 });
 export type TotalesDto = z.infer<typeof TotalesDtoSchema>;
 
-/** Entrada completa para construir una Factura Electrónica (iTiDE=1) */
-export const FacturaElectronicaInputSchema = z.object({
-  tipoDocumento: z.literal(TipoDocumentoElectronico.FACTURA_ELECTRONICA),
+/**
+ * Campos comunes a todo Documento Electrónico "de venta" (Factura,
+ * Autofactura, NC, ND): identificación, emisor/receptor, timbrado, moneda,
+ * ítems y totales. `gCamCond` (condición de operación) NO está acá porque
+ * solo aplica a Factura/Autofactura (MT p.171, regla E600a) — se agrega en
+ * `ComprobanteVentaBaseSchema`.
+ */
+const DocumentoElectronicoBaseSchema = z.object({
   tipoEmision: z.nativeEnum(TipoEmision).default(TipoEmision.NORMAL),
   fechaFirma: z.string(), // ISO datetime, usado en dFecFirma
   fechaEmision: z.string(), // ISO datetime, usado en dFeEmiDE
@@ -106,12 +126,237 @@ export const FacturaElectronicaInputSchema = z.object({
   emisor: EmisorDtoSchema,
   receptor: ReceptorDtoSchema,
   timbrado: TimbradoNumeracionDtoSchema,
-  condicionOperacion: z.nativeEnum(CondicionOperacion),
   moneda: z.string().length(3).default("PYG"),
   items: z.array(DocumentoItemDtoSchema).min(1),
   totales: TotalesDtoSchema,
 });
+
+/**
+ * Campos comunes a los "comprobantes de venta" que comparten exactamente la
+ * misma estructura de XML (MT §5, p.22): Factura Electrónica y Autofactura
+ * Electrónica difieren solo en `tipoDocumento`/`dDesTiDE` — no hay grupos
+ * adicionales para Autofactura. Ver packages/sifen-client xml/builders.
+ */
+const ComprobanteVentaBaseSchema = DocumentoElectronicoBaseSchema.extend({
+  condicionOperacion: z.nativeEnum(CondicionOperacion),
+});
+
+/** Entrada completa para construir una Factura Electrónica (iTiDE=1) */
+export const FacturaElectronicaInputSchema = ComprobanteVentaBaseSchema.extend({
+  tipoDocumento: z.literal(TipoDocumentoElectronico.FACTURA_ELECTRONICA),
+});
 export type FacturaElectronicaInput = z.infer<typeof FacturaElectronicaInputSchema>;
+
+/**
+ * Entrada completa para construir una Autofactura Electrónica (iTiDE=4) —
+ * usada cuando el emisor compra a alguien que no puede emitir su propio DE
+ * (p.ej. persona física sin RUC). Mismo esquema que Factura: `receptor` acá
+ * representa al vendedor/proveedor, no a un comprador (MT §5, p.22).
+ */
+export const AutofacturaElectronicaInputSchema = ComprobanteVentaBaseSchema.extend({
+  tipoDocumento: z.literal(TipoDocumentoElectronico.AUTOFACTURA_ELECTRONICA),
+});
+export type AutofacturaElectronicaInput = z.infer<typeof AutofacturaElectronicaInputSchema>;
+
+/** Unión discriminada de los tipos de "comprobante de venta" soportados hoy por el XML builder. */
+export const ComprobanteVentaInputSchema = z.discriminatedUnion("tipoDocumento", [
+  FacturaElectronicaInputSchema,
+  AutofacturaElectronicaInputSchema,
+]);
+export type ComprobanteVentaInput = z.infer<typeof ComprobanteVentaInputSchema>;
+
+/** gCamNCDE — motivo de emisión de Nota de Crédito/Débito (MT p.77, E401/E402) */
+export const MotivoEmisionNotaCreditoDebitoDtoSchema = z.object({
+  iMotEmi: z.nativeEnum(MotivoEmisionNotaCreditoDebito),
+});
+export type MotivoEmisionNotaCreditoDebitoDto = z.infer<typeof MotivoEmisionNotaCreditoDebitoDtoSchema>;
+
+/**
+ * gCamDEAsoc — Documento(s) asociado(s) (MT p.108-109, grupo H, 0-99
+ * ocurrencias). Referencia al DE original por CDC (H002=1, electrónico),
+ * por datos de timbrado (H002=2, impreso) o por constancia (H002=3) — ramas
+ * mutuamente excluyentes según `iTipDocAso`. Obligatorio (≥1) para
+ * Autofactura/NC/ND (MT p.108, H001), opcional para Factura/NRE.
+ */
+export const DocumentoAsociadoDtoSchema = z.object({
+  iTipDocAso: z.nativeEnum(TipoDocumentoAsociado),
+  // H002=1 (Electrónico)
+  dCdCDERef: z.string().length(44).optional(),
+  // H002=2 (Impreso)
+  dNTimDI: z.string().optional(),
+  dEstDocAso: z.string().optional(),
+  dPExpDocAso: z.string().optional(),
+  dNumDocAso: z.string().optional(),
+  iTipoDocAso: z.nativeEnum(TipoDocumentoImpresoAsociado).optional(),
+  dFecEmiDI: z.string().optional(),
+  dNumComRet: z.string().optional(),
+  dNumResCF: z.string().optional(),
+  // H002=3 (Constancia)
+  iTipCons: z.number().int().optional(),
+  dNumCons: z.string().optional(),
+  dNumControl: z.string().optional(),
+});
+export type DocumentoAsociadoDto = z.infer<typeof DocumentoAsociadoDtoSchema>;
+
+/**
+ * Campos comunes a Nota de Crédito y Nota de Débito Electrónica (MT p.77,
+ * p.108): comparten motivo de emisión (`gCamNCDE`) y documento(s)
+ * asociado(s) obligatorios (`gCamDEAsoc`, mínimo 1). No llevan `gCamCond`
+ * (MT p.171, regla E600a) ni `gTransp` (MT p.95-101, "No informar si
+ * C002=4,5,6").
+ */
+const NotaCreditoDebitoBaseSchema = DocumentoElectronicoBaseSchema.extend({
+  motivoEmision: MotivoEmisionNotaCreditoDebitoDtoSchema,
+  documentosAsociados: z.array(DocumentoAsociadoDtoSchema).min(1),
+});
+
+/** Entrada completa para construir una Nota de Crédito Electrónica (iTiDE=5) */
+export const NotaCreditoElectronicaInputSchema = NotaCreditoDebitoBaseSchema.extend({
+  tipoDocumento: z.literal(TipoDocumentoElectronico.NOTA_CREDITO_ELECTRONICA),
+});
+export type NotaCreditoElectronicaInput = z.infer<typeof NotaCreditoElectronicaInputSchema>;
+
+/** Entrada completa para construir una Nota de Débito Electrónica (iTiDE=6) */
+export const NotaDebitoElectronicaInputSchema = NotaCreditoDebitoBaseSchema.extend({
+  tipoDocumento: z.literal(TipoDocumentoElectronico.NOTA_DEBITO_ELECTRONICA),
+});
+export type NotaDebitoElectronicaInput = z.infer<typeof NotaDebitoElectronicaInputSchema>;
+
+/** gCamNRE — motivo/responsable de emisión de la Nota de Remisión (MT p.76-79, E501-E506) */
+export const MotivoEmisionNotaRemisionDtoSchema = z.object({
+  iMotEmiNR: z.nativeEnum(MotivoEmisionNotaRemision),
+  iRespEmiNR: z.nativeEnum(ResponsableEmisionNotaRemision),
+  dKmR: z.number().nonnegative().optional(),
+  dFecEm: z.string().optional(), // fecha futura de emisión de la factura, si aún no fue emitida
+});
+export type MotivoEmisionNotaRemisionDto = z.infer<typeof MotivoEmisionNotaRemisionDtoSchema>;
+
+/** gCamSal — local de salida (MT p.97-98, E920) */
+export const LocalSalidaDtoSchema = z.object({
+  dDirLocSal: z.string().min(1),
+  dNumCasSal: z.string().default("0"),
+  dComp1Sal: z.string().optional(),
+  dComp2Sal: z.string().optional(),
+  cDepSal: z.number().int(),
+  dDesDepSal: z.string(),
+  cDisSal: z.number().int().optional(),
+  dDesDisSal: z.string().optional(),
+  cCiuSal: z.number().int(),
+  dDesCiuSal: z.string(),
+  dTelSal: z.string().optional(),
+});
+export type LocalSalidaDto = z.infer<typeof LocalSalidaDtoSchema>;
+
+/** gCamEnt — local de entrega (MT p.98-99, E940, 0-99 ocurrencias) */
+export const LocalEntregaDtoSchema = z.object({
+  dDirLocEnt: z.string().min(1),
+  dNumCasEnt: z.string().default("0"),
+  dComp1Ent: z.string().optional(),
+  dComp2Ent: z.string().optional(),
+  cDepEnt: z.number().int(),
+  dDesDepEnt: z.string(),
+  cDisEnt: z.number().int().optional(),
+  dDesDisEnt: z.string().optional(),
+  cCiuEnt: z.number().int(),
+  dDesCiuEnt: z.string(),
+  dTelEnt: z.string().optional(),
+});
+export type LocalEntregaDto = z.infer<typeof LocalEntregaDtoSchema>;
+
+/** gVehTras — vehículo de transporte (MT p.99-100, E960, 0-4 ocurrencias) */
+export const VehiculoTransporteDtoSchema = z.object({
+  dTiVehTras: z.string().optional(),
+  dMarVeh: z.string().optional(),
+  dTipIdenVeh: z.string().optional(),
+  dNroIDVeh: z.string().optional(),
+  dAdicVeh: z.string().optional(),
+  dNroMatVeh: z.string().optional(),
+  dNroVuelo: z.string().optional(),
+});
+export type VehiculoTransporteDto = z.infer<typeof VehiculoTransporteDtoSchema>;
+
+/** gCamTrans — transportista (MT p.100-102, E980) */
+export const TransportistaDtoSchema = z.object({
+  iNatTrans: z.nativeEnum(NaturalezaTransportista),
+  dNomTrans: z.string().optional(),
+  dRucTrans: z.string().regex(/^\d+$/).optional(),
+  dDVTrans: z.string().regex(/^\d$/).optional(),
+  iTipIDTrans: z.number().int().optional(),
+  dDTipIDTrans: z.string().optional(),
+  dNumIDTrans: z.string().optional(),
+  cNacTrans: z.string().optional(),
+  dDesNacTrans: z.string().optional(),
+  dNumIDChof: z.string().optional(),
+  dNomChof: z.string().optional(),
+  dDomFisc: z.string().optional(),
+  dDirChof: z.string().optional(),
+  dNombAg: z.string().optional(),
+  dRucAg: z.string().optional(),
+  dDVAg: z.string().optional(),
+  dDirAge: z.string().optional(),
+});
+export type TransportistaDto = z.infer<typeof TransportistaDtoSchema>;
+
+/**
+ * gTransp — grupo de transporte (MT p.95-102, E900-E999). Obligatorio en
+ * Nota de Remisión (iTiDE=7), opcional en Factura, prohibido en
+ * Autofactura/NC/ND.
+ */
+export const TransporteDtoSchema = z.object({
+  iTipTrans: z.nativeEnum(TipoTransporte),
+  iModTrans: z.nativeEnum(ModalidadTransporte),
+  iRespFlete: z.nativeEnum(ResponsableFlete),
+  cCondNeg: z.string().optional(),
+  dNuManif: z.string().optional(),
+  dNuDespImp: z.string().optional(),
+  dIniTras: z.string().optional(),
+  dFinTras: z.string().optional(),
+  cPaisDest: z.string().length(3).optional(),
+  dDesPaisDest: z.string().optional(),
+  salida: LocalSalidaDtoSchema,
+  entregas: z.array(LocalEntregaDtoSchema).min(1),
+  vehiculos: z.array(VehiculoTransporteDtoSchema).default([]),
+  transportista: TransportistaDtoSchema,
+});
+export type TransporteDto = z.infer<typeof TransporteDtoSchema>;
+
+/**
+ * gCamItem simplificado para Nota de Remisión (MT p.87): sin precio unitario
+ * ni IVA — `dPUniProSer` es "No informar si C002=7", y sin `gTotSub` a nivel
+ * de documento (MT p.102, regla F001) no hay totales que calcular por ítem.
+ */
+export const DocumentoItemRemisionDtoSchema = z.object({
+  dCodInt: z.string().max(50),
+  dDesProSer: z.string().min(1).max(500),
+  cUniMed: z.number().int(),
+  dDesUniMed: z.string(),
+  dCantProSer: z.number().positive(),
+});
+export type DocumentoItemRemisionDto = z.infer<typeof DocumentoItemRemisionDtoSchema>;
+
+/**
+ * Entrada completa para construir una Nota de Remisión Electrónica (iTiDE=7).
+ * Difiere estructuralmente del resto de comprobantes: no lleva `gCamCond`
+ * (MT p.171, regla E600a) ni `gTotSub` (MT p.102, regla F001), sus ítems no
+ * llevan precio/IVA (MT p.87), y `gTransp` es obligatorio (MT p.95-101) en
+ * vez de opcional. `gCamDEAsoc` es opcional (MT p.108, "Opcional si C002=7").
+ */
+export const NotaRemisionElectronicaInputSchema = z.object({
+  tipoDocumento: z.literal(TipoDocumentoElectronico.NOTA_REMISION_ELECTRONICA),
+  tipoEmision: z.nativeEnum(TipoEmision).default(TipoEmision.NORMAL),
+  fechaFirma: z.string(),
+  fechaEmision: z.string(),
+  codigoSeguridad: z.string().regex(/^\d{9}$/),
+  emisor: EmisorDtoSchema,
+  receptor: ReceptorDtoSchema,
+  timbrado: TimbradoNumeracionDtoSchema,
+  moneda: z.string().length(3).default("PYG"),
+  items: z.array(DocumentoItemRemisionDtoSchema).min(1),
+  motivoEmision: MotivoEmisionNotaRemisionDtoSchema,
+  transporte: TransporteDtoSchema,
+  documentosAsociados: z.array(DocumentoAsociadoDtoSchema).default([]),
+});
+export type NotaRemisionElectronicaInput = z.infer<typeof NotaRemisionElectronicaInputSchema>;
 
 /** Campos que identifican unívocamente un DE y determinan su CDC */
 export const CdcInputSchema = z.object({

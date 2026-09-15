@@ -117,3 +117,92 @@ export enum CondicionOperacion {
   CONTADO = 1,
   CREDITO = 2,
 }
+
+/**
+ * iMotEmi — Motivo de emisión de Nota de Crédito/Débito (MT p.77, grupo
+ * gCamNCDE/E401). El manual presenta una única tabla de códigos compartida
+ * por NC (iTiDE=5) y ND (iTiDE=6), sin restringir códigos a un tipo u otro.
+ */
+export enum MotivoEmisionNotaCreditoDebito {
+  DEVOLUCION_Y_AJUSTE_DE_PRECIOS = 1,
+  DEVOLUCION = 2,
+  DESCUENTO = 3,
+  BONIFICACION = 4,
+  CREDITO_INCOBRABLE = 5,
+  RECUPERO_DE_COSTO = 6,
+  RECUPERO_DE_GASTO = 7,
+  AJUSTE_DE_PRECIO = 8,
+}
+
+/** iTipDocAso — Tipo de documento asociado referenciado (MT p.108, grupo gCamDEAsoc/H002) */
+export enum TipoDocumentoAsociado {
+  ELECTRONICO = 1,
+  IMPRESO = 2,
+  CONSTANCIA_ELECTRONICA = 3,
+}
+
+/** iTipoDocAso — Tipo del documento impreso asociado (MT p.108, H009), usado cuando H002=2 */
+export enum TipoDocumentoImpresoAsociado {
+  FACTURA = 1,
+  NOTA_CREDITO = 2,
+  NOTA_DEBITO = 3,
+  NOTA_REMISION = 4,
+  COMPROBANTE_RETENCION = 5,
+}
+
+/** iMotEmiNR — Motivo de emisión de Nota de Remisión (MT p.78-79, grupo gCamNRE/E501) */
+export enum MotivoEmisionNotaRemision {
+  TRASLADO_POR_VENTA = 1,
+  TRASLADO_POR_CONSIGNACION = 2,
+  EXPORTACION = 3,
+  TRASLADO_POR_COMPRA = 4,
+  IMPORTACION = 5,
+  TRASLADO_POR_DEVOLUCION = 6,
+  TRASLADO_ENTRE_LOCALES_DE_LA_EMPRESA = 7,
+  TRASLADO_DE_BIENES_POR_TRANSFORMACION = 8,
+  TRASLADO_DE_BIENES_POR_REPARACION = 9,
+  TRASLADO_POR_EMISOR_MOVIL = 10,
+  EXHIBICION_O_DEMOSTRACION = 11,
+  PARTICIPACION_EN_FERIAS = 12,
+  TRASLADO_DE_ENCOMIENDA = 13,
+  DECOMISO = 14,
+  OTRO = 99,
+}
+
+/** iRespEmiNR — Responsable de la emisión de la Nota de Remisión (MT p.78, E503) */
+export enum ResponsableEmisionNotaRemision {
+  EMISOR_DE_LA_FACTURA = 1,
+  POSEEDOR_DE_LA_FACTURA_Y_BIENES = 2,
+  EMPRESA_TRANSPORTISTA = 3,
+  DESPACHANTE_DE_ADUANAS = 4,
+  AGENTE_DE_TRANSPORTE_O_INTERMEDIARIO = 5,
+}
+
+/** iTipTrans — Tipo de transporte (MT p.95, gTransp/E901) */
+export enum TipoTransporte {
+  PROPIO = 1,
+  TERCERO = 2,
+}
+
+/** iModTrans — Modalidad de transporte (MT p.95, gTransp/E903) */
+export enum ModalidadTransporte {
+  TERRESTRE = 1,
+  FLUVIAL = 2,
+  AEREO = 3,
+  MULTIMODAL = 4,
+}
+
+/** iRespFlete — Responsable del flete (MT p.95, gTransp/E905) */
+export enum ResponsableFlete {
+  EMISOR_FE = 1,
+  RECEPTOR_FE = 2,
+  TERCERO = 3,
+  AGENTE_INTERMEDIARIO = 4,
+  TRANSPORTE_PROPIO = 5,
+}
+
+/** iNatTrans — Naturaleza del transportista (MT p.100, gCamTrans) */
+export enum NaturalezaTransportista {
+  CONTRIBUYENTE = 1,
+  NO_CONTRIBUYENTE = 2,
+}

@@ -17,7 +17,13 @@ Ver el plan de arquitectura completo en la conversación de diseño; resumen rá
   (cifrados con envelope encryption), API keys, timbrados/establecimientos/puntos de expedición/rangos
   de numeración, y Row-Level Security de Postgres como segunda capa de aislamiento (rol `sifen_app`
   sin privilegios de superuser, ver `docker/postgres/init/01-app-role.sql`)
-- 🚧 **Fase 3 (en progreso)**: `packages/sifen-client` — CDC implementado y testeado; XML/firma/SOAP pendientes
+- 🚧 **Fase 3 (en progreso)**: `packages/sifen-client` — CDC, firma XMLDSig (round-trip
+  criptográfico verificado, incluida detección de manipulación posterior a la firma) y
+  `MockSifenTransport` con flujo completo build→sign→submit→consultar probado de punta a punta.
+  XML de los 5 tipos de DE activos (Factura, Autofactura, Nota de Crédito, Nota de Débito y Nota
+  de Remisión Electrónica) implementado y verificado contra el Manual Técnico v150 (capítulo 10.4).
+  Pendiente: cliente SOAP real, servicio `mock-sifen` real (hoy solo health-check), validación
+  contra XSD
 - ⏳ Resto de fases: ver `docs/` y el plan de arquitectura
 
 ## Desarrollo
