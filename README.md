@@ -30,6 +30,19 @@ Ver el plan de arquitectura completo en la conversación de diseño; resumen rá
   punta (build→firma→envío→parseo→consulta→reenvío) contra el contenedor real, no solo en memoria.
   Pendiente: cliente SOAP real (Fase 4), resto de servicios de `mock-sifen`
   (`siRecepLoteDE`/`siResultLoteDE`/`siRecepEvento`/`siConsRUC`, Fases 5-6)
+- ✅ **Fase 2 (cerrada)**: CRUD de Documentos en `apps/api` (`src/documentos/`, `src/clientes/`) —
+  crear una Factura Electrónica asigna numeración con locking transaccional real
+  (`SELECT ... FOR UPDATE` sobre `NumeracionRange` dentro de la misma transacción de `withTenant`,
+  evita duplicar/saltar números bajo concurrencia), snapshotea emisor/cliente ya en forma SIFEN
+  (`sifen-enum-mappings.ts` traduce los enums legibles de la base a los códigos numéricos del
+  manual) y calcula totales (`documento-totales.util.ts`; `GRAVADO_PARCIAL` rechazado a propósito,
+  sin fórmula de reparto verificada) hasta el estado `DRAFT`. `POST .../firmar` arma el CDC, el XML
+  y lo firma con el certificado activo del tenant (descifrado on-demand, nunca cacheado) — pasa a
+  `SIGNED`. Probado de punta a punta contra la API real corriendo en Docker (Postgres+RLS
+  incluido): crear tenant → timbrado/establecimiento/punto/numeración/cliente/certificado → crear
+  documento → firmar → firma XMLDSig verificada criptográficamente. Todavía solo soporta Factura
+  Electrónica (iTiDE=1); Autofactura/NC/ND/NR se suman después de que exista el envío real a SIFEN
+  (Fase 4), ya que ahora mismo no aportan nada sin poder transmitirse.
 - ⏳ Resto de fases: ver `docs/` y el plan de arquitectura
 
 ## Desarrollo
