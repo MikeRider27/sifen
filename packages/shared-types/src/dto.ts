@@ -6,6 +6,7 @@ import {
   MotivoEmisionNotaCreditoDebito,
   MotivoEmisionNotaRemision,
   NaturalezaTransportista,
+  NaturalezaVendedorAutofactura,
   ResponsableEmisionNotaRemision,
   ResponsableFlete,
   TipoContribuyente,
@@ -148,20 +149,85 @@ export const FacturaElectronicaInputSchema = ComprobanteVentaBaseSchema.extend({
 export type FacturaElectronicaInput = z.infer<typeof FacturaElectronicaInputSchema>;
 
 /**
+ * gCamAE — datos del vendedor real en una Autofactura (MT p.75-76, E300-E322).
+ * `receptor` en una Autofactura NO es el vendedor: es una autorreferencia al
+ * propio emisor (MT p.165-166, reglas D201/D206e) — el vendedor real (quien
+ * no puede emitir su propio DE, p.ej. persona física sin RUC) se describe acá.
+ * `iTipIDVen`/`dDTipIDVen` (tipo de documento de identidad) no tienen tabla de
+ * códigos verificada contra el manual, así que se acepta la descripción tal
+ * cual la provee el caller en vez de derivarla de un lookup inventado.
+ */
+export const CamposAutofacturaDtoSchema = z.object({
+  iNatVen: z.nativeEnum(NaturalezaVendedorAutofactura),
+  iTipIDVen: z.number().int().optional(),
+  dDTipIDVen: z.string().optional(),
+  dNumIDVen: z.string().optional(),
+  dNomVen: z.string().min(1).max(255),
+  dDirVen: z.string().min(1).max(255),
+  dNumCasVen: z.string().default("0"),
+  cDepVen: z.number().int(),
+  dDesDepVen: z.string(),
+  cDisVen: z.number().int().optional(),
+  dDesDisVen: z.string().optional(),
+  cCiuVen: z.number().int(),
+  dDesCiuVen: z.string(),
+  // Lugar donde se realiza la transacción (E316-E322), si difiere del domicilio del vendedor.
+  dDirProv: z.string().optional(),
+  cDepProv: z.number().int().optional(),
+  dDesDepProv: z.string().optional(),
+  cDisProv: z.number().int().optional(),
+  dDesDisProv: z.string().optional(),
+  cCiuProv: z.number().int().optional(),
+  dDesCiuProv: z.string().optional(),
+});
+export type CamposAutofacturaDto = z.infer<typeof CamposAutofacturaDtoSchema>;
+
+/**
  * Entrada completa para construir una Autofactura Electrónica (iTiDE=4) —
  * usada cuando el emisor compra a alguien que no puede emitir su propio DE
- * (p.ej. persona física sin RUC). Mismo esquema que Factura: `receptor` acá
- * representa al vendedor/proveedor, no a un comprador (MT §5, p.22).
+ * (p.ej. persona física sin RUC). A diferencia de Factura:
+ * - `receptor` es autorreferencia al emisor: `iNatRec` debe ser 1
+ *   (Contribuyente) y `dRucRec` debe ser igual al RUC del emisor
+ *   (MT p.165-166, reglas D201/D206e) — validado acá porque es una regla
+ *   cruzada entre dos campos que Zod no puede expresar como tipo.
+ * - `condicionOperacion` debe ser Contado; crédito no está permitido (MT p.171).
+ * - Agrega el grupo `gCamAE` con los datos reales del vendedor.
  */
-export const AutofacturaElectronicaInputSchema = ComprobanteVentaBaseSchema.extend({
+const AutofacturaElectronicaObjectSchema = ComprobanteVentaBaseSchema.extend({
   tipoDocumento: z.literal(TipoDocumentoElectronico.AUTOFACTURA_ELECTRONICA),
+  condicionOperacion: z.literal(CondicionOperacion.CONTADO),
+  datosVendedor: CamposAutofacturaDtoSchema,
+});
+
+/**
+ * Versión con validación cruzada (receptor = autorreferencia al emisor) para
+ * usar en `.parse()`. Se mantiene separada de `AutofacturaElectronicaObjectSchema`
+ * porque `z.discriminatedUnion` (ver `ComprobanteVentaInputSchema` más abajo)
+ * no acepta miembros envueltos en `.superRefine()`, solo `ZodObject` planos.
+ */
+export const AutofacturaElectronicaInputSchema = AutofacturaElectronicaObjectSchema.superRefine((data, ctx) => {
+  if (data.receptor.iNatRec !== 1) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["receptor", "iNatRec"],
+      message: "En Autofactura, iNatRec del receptor debe ser 1 (Contribuyente) — MT p.165, regla D201",
+    });
+  }
+  if (data.receptor.dRucRec !== data.emisor.dRucEm) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["receptor", "dRucRec"],
+      message:
+        "En Autofactura, el RUC del receptor debe ser igual al RUC del emisor (autorreferencia) — MT p.166, regla D206e",
+    });
+  }
 });
 export type AutofacturaElectronicaInput = z.infer<typeof AutofacturaElectronicaInputSchema>;
 
 /** Unión discriminada de los tipos de "comprobante de venta" soportados hoy por el XML builder. */
 export const ComprobanteVentaInputSchema = z.discriminatedUnion("tipoDocumento", [
   FacturaElectronicaInputSchema,
-  AutofacturaElectronicaInputSchema,
+  AutofacturaElectronicaObjectSchema,
 ]);
 export type ComprobanteVentaInput = z.infer<typeof ComprobanteVentaInputSchema>;
 

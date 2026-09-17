@@ -206,3 +206,9 @@ export enum NaturalezaTransportista {
   CONTRIBUYENTE = 1,
   NO_CONTRIBUYENTE = 2,
 }
+
+/** iNatVen — Naturaleza del vendedor en una Autofactura (MT p.75, gCamAE/E301) */
+export enum NaturalezaVendedorAutofactura {
+  NO_CONTRIBUYENTE = 1,
+  EXTRANJERO = 2,
+}

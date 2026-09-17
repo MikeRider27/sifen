@@ -8,6 +8,7 @@ import {
   TipoDocumentoElectronico,
   TipoEmision,
 } from "@sifen/shared-types";
+import { assertNoIssues, validateCdcMatchesData, validateDocumentosAsociados } from "../../validation";
 
 const SIFEN_NAMESPACE = "http://ekuatia.set.gov.py/sifen/xsd";
 const SIFEN_SCHEMA_LOCATION = "https://ekuatia.set.gov.py/sifen/xsd siRecepDE_v150.xsd";
@@ -61,6 +62,8 @@ const RESPONSABLE_EMISION_NR_DESC: Record<ResponsableEmisionNotaRemision, string
  */
 export function buildNotaRemisionElectronicaXml(cdc: string, rawInput: NotaRemisionElectronicaInput): string {
   const data = NotaRemisionElectronicaInputSchema.parse(rawInput);
+
+  assertNoIssues([...validateCdcMatchesData(cdc, data), ...validateDocumentosAsociados(data.documentosAsociados)]);
 
   const doc = create({ version: "1.0", encoding: "UTF-8" }).ele(SIFEN_NAMESPACE, "rDE").att(
     "xmlns:xsi",
@@ -272,10 +275,8 @@ export function buildNotaRemisionElectronicaXml(cdc: string, rawInput: NotaRemis
     gCamDEAsoc.ele("iTipDocAso").txt(String(asoc.iTipDocAso)).up();
 
     if (asoc.iTipDocAso === TipoDocumentoAsociado.ELECTRONICO) {
-      if (!asoc.dCdCDERef) {
-        throw new Error("gCamDEAsoc: dCdCDERef es obligatorio cuando iTipDocAso=1 (Electrónico), MT p.108 H004");
-      }
-      gCamDEAsoc.ele("dCdCDERef").txt(asoc.dCdCDERef).up();
+      // dCdCDERef ya fue validado como presente por validateDocumentosAsociados() arriba.
+      gCamDEAsoc.ele("dCdCDERef").txt(asoc.dCdCDERef as string).up();
     } else if (asoc.iTipDocAso === TipoDocumentoAsociado.IMPRESO) {
       if (asoc.dNTimDI) gCamDEAsoc.ele("dNTimDI").txt(asoc.dNTimDI).up();
       if (asoc.dEstDocAso) gCamDEAsoc.ele("dEstDocAso").txt(asoc.dEstDocAso).up();

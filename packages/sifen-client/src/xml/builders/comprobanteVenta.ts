@@ -7,9 +7,11 @@ import {
   ComprobanteVentaInput,
   FacturaElectronicaInput,
   FacturaElectronicaInputSchema,
+  NaturalezaVendedorAutofactura,
   TipoDocumentoElectronico,
   TipoEmision,
 } from "@sifen/shared-types";
+import { assertNoIssues, validateCdcMatchesData, validateTotalesConsistency } from "../../validation";
 
 const SIFEN_NAMESPACE = "http://ekuatia.set.gov.py/sifen/xsd";
 const SIFEN_SCHEMA_LOCATION = "https://ekuatia.set.gov.py/sifen/xsd siRecepDE_v150.xsd";
@@ -37,26 +39,39 @@ const TIPO_DOCUMENTO_DESC: Partial<Record<TipoDocumentoElectronico, string>> = {
   [TipoDocumentoElectronico.AUTOFACTURA_ELECTRONICA]: "Autofactura electrónica",
 };
 
+/** dDesNatVen exacto por código (MT p.75, tabla E301/E302). */
+const NATURALEZA_VENDEDOR_DESC: Record<NaturalezaVendedorAutofactura, string> = {
+  [NaturalezaVendedorAutofactura.NO_CONTRIBUYENTE]: "No contribuyente",
+  [NaturalezaVendedorAutofactura.EXTRANJERO]: "Extranjero",
+};
+
 /**
  * Construye el XML sin firmar de un "comprobante de venta" (Factura o
- * Autofactura Electrónica — MT §5 p.22: comparten exactamente la misma
- * estructura, solo cambia iTiDE/dDesTiDE) siguiendo el orden de elementos
- * del ejemplo oficial (docs/Extructura xml_DE.xml). Devuelve el `<rDE>`
+ * Autofactura Electrónica) siguiendo el orden de elementos del ejemplo
+ * oficial (docs/Extructura xml_DE.xml). Comparten `gTimb`/`gDatGralOpe`/
+ * `gCamCond`/`gCamItem`/`gTotSub`, pero difieren en el grupo E1/E4 dentro de
+ * `gDtipDE`: Factura lleva `gCamFE` (indicador de presencialidad) y
+ * Autofactura lleva `gCamAE` (datos del vendedor real, ya que `gDatRec` es
+ * autorreferencia al emisor — MT p.75-76, p.165-166). Devuelve el `<rDE>`
  * completo listo para pasar a `signDocumentoElectronico` — la firma se
  * agrega después, como hermano de `<DE>` dentro de `<rDE>` (enveloped, pero
  * NO anidada dentro de DE).
  *
- * Cobertura actual: campos obligatorios para una operación de contado/crédito
- * simple (sin transporte, sin campos especiales de rubro, sin documento
- * asociado). Nota de Crédito/Débito/Remisión tienen grupos adicionales
- * (motivo de emisión, documento asociado, transporte) que todavía no están
- * implementados — ver Fase 3 del plan.
+ * Cobertura actual: sin transporte (`gTransp`, opcional en Factura) ni
+ * documento asociado (`gCamDEAsoc`, opcional en Factura). Nota de
+ * Crédito/Débito/Remisión tienen sus propios builders — ver
+ * notaCreditoDebito.ts y notaRemision.ts.
  */
 function buildComprobanteVentaXml(cdc: string, data: ComprobanteVentaInput): string {
   const tipoDocDesc = TIPO_DOCUMENTO_DESC[data.tipoDocumento];
   if (!tipoDocDesc) {
     throw new Error(`buildComprobanteVentaXml: tipoDocumento ${data.tipoDocumento} no soportado todavía`);
   }
+
+  assertNoIssues([
+    ...validateCdcMatchesData(cdc, data),
+    ...validateTotalesConsistency(data.items, data.totales),
+  ]);
 
   const doc = create({ version: "1.0", encoding: "UTF-8" }).ele(SIFEN_NAMESPACE, "rDE").att(
     "xmlns:xsi",
@@ -158,15 +173,47 @@ function buildComprobanteVentaXml(cdc: string, data: ComprobanteVentaInput): str
   gDatGralOpe.up();
 
   const gDtipDE = de.ele("gDtipDE");
-  gDtipDE
-    .ele("gCamFE")
-    .ele("iIndPres")
-    .txt("1")
-    .up()
-    .ele("dDesIndPres")
-    .txt("Operación presencial")
-    .up()
-    .up();
+
+  if (data.tipoDocumento === TipoDocumentoElectronico.FACTURA_ELECTRONICA) {
+    // gCamFE (E1) — solo Factura (MT p.73, "Obligatorio si C002=1").
+    gDtipDE
+      .ele("gCamFE")
+      .ele("iIndPres")
+      .txt("1")
+      .up()
+      .ele("dDesIndPres")
+      .txt("Operación presencial")
+      .up()
+      .up();
+  } else {
+    // gCamAE (E4) — solo Autofactura (MT p.75-76): datos reales del
+    // vendedor, ya que gDatRec es autorreferencia al emisor (D201/D206e).
+    const v = data.datosVendedor;
+    const gCamAE = gDtipDE.ele("gCamAE");
+    gCamAE.ele("iNatVen").txt(String(v.iNatVen)).up();
+    gCamAE.ele("dDesNatVen").txt(NATURALEZA_VENDEDOR_DESC[v.iNatVen]).up();
+    if (v.iTipIDVen !== undefined) gCamAE.ele("iTipIDVen").txt(String(v.iTipIDVen)).up();
+    if (v.dDTipIDVen) gCamAE.ele("dDTipIDVen").txt(v.dDTipIDVen).up();
+    if (v.dNumIDVen) gCamAE.ele("dNumIDVen").txt(v.dNumIDVen).up();
+    gCamAE.ele("dNomVen").txt(v.dNomVen).up();
+    gCamAE.ele("dDirVen").txt(v.dDirVen).up();
+    gCamAE.ele("dNumCasVen").txt(v.dNumCasVen).up();
+    gCamAE.ele("cDepVen").txt(String(v.cDepVen)).up();
+    gCamAE.ele("dDesDepVen").txt(v.dDesDepVen).up();
+    if (v.cDisVen !== undefined) gCamAE.ele("cDisVen").txt(String(v.cDisVen)).up();
+    if (v.dDesDisVen) gCamAE.ele("dDesDisVen").txt(v.dDesDisVen).up();
+    gCamAE.ele("cCiuVen").txt(String(v.cCiuVen)).up();
+    gCamAE.ele("dDesCiuVen").txt(v.dDesCiuVen).up();
+    if (v.dDirProv) gCamAE.ele("dDirProv").txt(v.dDirProv).up();
+    if (v.cDepProv !== undefined) gCamAE.ele("cDepProv").txt(String(v.cDepProv)).up();
+    if (v.dDesDepProv) gCamAE.ele("dDesDepProv").txt(v.dDesDepProv).up();
+    if (v.cDisProv !== undefined) gCamAE.ele("cDisProv").txt(String(v.cDisProv)).up();
+    if (v.dDesDisProv) gCamAE.ele("dDesDisProv").txt(v.dDesDisProv).up();
+    if (v.cCiuProv !== undefined) gCamAE.ele("cCiuProv").txt(String(v.cCiuProv)).up();
+    if (v.dDesCiuProv) gCamAE.ele("dDesCiuProv").txt(v.dDesCiuProv).up();
+    gCamAE.up();
+  }
+
   gDtipDE
     .ele("gCamCond")
     .ele("iCondOpe")

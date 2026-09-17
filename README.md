@@ -17,13 +17,19 @@ Ver el plan de arquitectura completo en la conversación de diseño; resumen rá
   (cifrados con envelope encryption), API keys, timbrados/establecimientos/puntos de expedición/rangos
   de numeración, y Row-Level Security de Postgres como segunda capa de aislamiento (rol `sifen_app`
   sin privilegios de superuser, ver `docker/postgres/init/01-app-role.sql`)
-- 🚧 **Fase 3 (en progreso)**: `packages/sifen-client` — CDC, firma XMLDSig (round-trip
-  criptográfico verificado, incluida detección de manipulación posterior a la firma) y
-  `MockSifenTransport` con flujo completo build→sign→submit→consultar probado de punta a punta.
-  XML de los 5 tipos de DE activos (Factura, Autofactura, Nota de Crédito, Nota de Débito y Nota
-  de Remisión Electrónica) implementado y verificado contra el Manual Técnico v150 (capítulo 10.4).
-  Pendiente: cliente SOAP real, servicio `mock-sifen` real (hoy solo health-check), validación
-  contra XSD
+- ✅ **Fase 3 (cerrada)**: `packages/sifen-client` — CDC, firma XMLDSig (round-trip criptográfico
+  verificado, incluida detección de manipulación posterior a la firma), XML de los 5 tipos de DE
+  activos (Factura, Autofactura, Nota de Crédito, Nota de Débito y Nota de Remisión Electrónica,
+  todos verificados contra el Manual Técnico v150 capítulo 10.4), un validador de reglas de negocio
+  propio (`validation/`: consistencia de CDC contra los datos del documento, ramas de documento
+  asociado, totales) que cubre lo que Zod no puede expresar como tipo — no hay un XSD v150 vigente
+  en `docs/` para validar contra eso (el único archivo con ese nombre es un esquema obsoleto de
+  2018, ver `validation/types.ts`), parsers de respuesta real (`parsers/`: `siRecepDE`/`siConsDE`),
+  y `mock-sifen` implementando esos mismos dos servicios sobre HTTP (incluida la regla de
+  anti-reenvío: un CDC ya conocido repite su protocolo en vez de reprocesar) — probado de punta a
+  punta (build→firma→envío→parseo→consulta→reenvío) contra el contenedor real, no solo en memoria.
+  Pendiente: cliente SOAP real (Fase 4), resto de servicios de `mock-sifen`
+  (`siRecepLoteDE`/`siResultLoteDE`/`siRecepEvento`/`siConsRUC`, Fases 5-6)
 - ⏳ Resto de fases: ver `docs/` y el plan de arquitectura
 
 ## Desarrollo

@@ -10,6 +10,12 @@ import {
   TipoDocumentoElectronico,
   TipoEmision,
 } from "@sifen/shared-types";
+import {
+  assertNoIssues,
+  validateCdcMatchesData,
+  validateDocumentosAsociados,
+  validateTotalesConsistency,
+} from "../../validation";
 
 const SIFEN_NAMESPACE = "http://ekuatia.set.gov.py/sifen/xsd";
 const SIFEN_SCHEMA_LOCATION = "https://ekuatia.set.gov.py/sifen/xsd siRecepDE_v150.xsd";
@@ -61,6 +67,12 @@ function buildNotaCreditoDebitoXml(cdc: string, data: NotaCreditoDebitoInput): s
   if (!tipoDocDesc) {
     throw new Error(`buildNotaCreditoDebitoXml: tipoDocumento ${data.tipoDocumento} no soportado`);
   }
+
+  assertNoIssues([
+    ...validateCdcMatchesData(cdc, data),
+    ...validateTotalesConsistency(data.items, data.totales),
+    ...validateDocumentosAsociados(data.documentosAsociados),
+  ]);
 
   const doc = create({ version: "1.0", encoding: "UTF-8" }).ele(SIFEN_NAMESPACE, "rDE").att(
     "xmlns:xsi",
@@ -261,10 +273,8 @@ function buildNotaCreditoDebitoXml(cdc: string, data: NotaCreditoDebitoInput): s
     gCamDEAsoc.ele("iTipDocAso").txt(String(asoc.iTipDocAso)).up();
 
     if (asoc.iTipDocAso === TipoDocumentoAsociado.ELECTRONICO) {
-      if (!asoc.dCdCDERef) {
-        throw new Error("gCamDEAsoc: dCdCDERef es obligatorio cuando iTipDocAso=1 (Electrónico), MT p.108 H004");
-      }
-      gCamDEAsoc.ele("dCdCDERef").txt(asoc.dCdCDERef).up();
+      // dCdCDERef ya fue validado como presente por validateDocumentosAsociados() arriba.
+      gCamDEAsoc.ele("dCdCDERef").txt(asoc.dCdCDERef as string).up();
     } else if (asoc.iTipDocAso === TipoDocumentoAsociado.IMPRESO) {
       if (asoc.dNTimDI) gCamDEAsoc.ele("dNTimDI").txt(asoc.dNTimDI).up();
       if (asoc.dEstDocAso) gCamDEAsoc.ele("dEstDocAso").txt(asoc.dEstDocAso).up();
